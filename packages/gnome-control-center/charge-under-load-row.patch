@@ -1,0 +1,114 @@
+--- a/panels/power/cc-power-panel.blp
++++ b/panels/power/cc-power-panel.blp
+@@ -98,6 +98,16 @@
+               }
+             }
+ 
++            Adw.PreferencesGroup charge_under_load_section {
++              visible: false;
++
++              Adw.SwitchRow charge_under_load_row {
++                title: _("Charge _Under Load");
++                subtitle: _("While fast charging, the charger also supplies the power apps and games use, so the battery keeps charging");
++                use-underline: true;
++              }
++            }
++
+             Adw.PreferencesGroup device_section {
+               title: _("Connected Devices");
+ 
+--- a/panels/power/cc-power-panel.c
++++ b/panels/power/cc-power-panel.c
+@@ -25,6 +25,9 @@
+ #include <glib/gi18n.h>
+ #include <gnome-settings-daemon/gsd-enums.h>
+ #include <gio/gdesktopappinfo.h>
++#include <errno.h>
++#include <stdio.h>
++#include <unistd.h>
+ 
+ #include "shell/cc-object-storage.h"
+ #include "cc-battery-row.h"
+@@ -63,6 +66,8 @@
+   GtkListBox        *battery_listbox;
+   AdwSwitchRow      *battery_percentage_row;
+   AdwPreferencesGroup *battery_section;
++  AdwPreferencesGroup *charge_under_load_section;
++  AdwSwitchRow      *charge_under_load_row;
+   AdwSwitchRow      *blank_screen_switch_row;
+   CcNumberRow       *blank_screen_delay_row;
+   AdwPreferencesGroup *blank_screen_group;
+@@ -1362,6 +1367,56 @@
+   G_OBJECT_CLASS (cc_power_panel_parent_class)->dispose (object);
+ }
+ 
++/* Charge under load: the fast charging driver also supplies the power the
++ * system uses. The driver starts with it off; udev lets desktop users switch
++ * it and restores the choice saved here when the driver loads. */
++#define CHARGE_UNDER_LOAD_PARAM "/sys/module/erhai_pps/parameters/pps_sys_comp"
++#define CHARGE_UNDER_LOAD_STATE "/var/lib/erhai-charging/charge-under-load"
++
++static gboolean
++charge_under_load_active (void)
++{
++  g_autofree gchar *value = NULL;
++
++  return g_file_get_contents (CHARGE_UNDER_LOAD_PARAM, &value, NULL, NULL) &&
++         value[0] == 'Y';
++}
++
++static void
++charge_under_load_changed_cb (CcPowerPanel *self)
++{
++  gboolean on = adw_switch_row_get_active (self->charge_under_load_row);
++  g_autoptr(GError) error = NULL;
++  FILE *f;
++
++  /* A plain write: sysfs attributes take no temporary file. */
++  f = fopen (CHARGE_UNDER_LOAD_PARAM, "w");
++  if (!f || fputs (on ? "Y" : "N", f) < 0 || fclose (f) != 0)
++    {
++      g_warning ("Failed to switch charge under load: %s", g_strerror (errno));
++      adw_switch_row_set_active (self->charge_under_load_row, charge_under_load_active ());
++      return;
++    }
++
++  if (!g_file_set_contents (CHARGE_UNDER_LOAD_STATE, on ? "1\n" : "0\n", -1, &error))
++    g_warning ("Failed to save charge under load: %s", error->message);
++}
++
++static void
++setup_charge_under_load (CcPowerPanel *self)
++{
++  if (!g_file_test (CHARGE_UNDER_LOAD_PARAM, G_FILE_TEST_EXISTS))
++    return;
++
++  adw_switch_row_set_active (self->charge_under_load_row, charge_under_load_active ());
++  gtk_widget_set_sensitive (GTK_WIDGET (self->charge_under_load_row),
++                            access (CHARGE_UNDER_LOAD_PARAM, W_OK) == 0);
++  gtk_widget_set_visible (GTK_WIDGET (self->charge_under_load_section), TRUE);
++  g_signal_connect_object (self->charge_under_load_row, "notify::active",
++                           G_CALLBACK (charge_under_load_changed_cb), self,
++                           G_CONNECT_SWAPPED);
++}
++
+ static void
+ cc_power_panel_class_init (CcPowerPanelClass *klass)
+ {
+@@ -1383,6 +1438,8 @@
+   gtk_widget_class_bind_template_child (widget_class, CcPowerPanel, battery_listbox);
+   gtk_widget_class_bind_template_child (widget_class, CcPowerPanel, battery_percentage_row);
+   gtk_widget_class_bind_template_child (widget_class, CcPowerPanel, battery_section);
++  gtk_widget_class_bind_template_child (widget_class, CcPowerPanel, charge_under_load_row);
++  gtk_widget_class_bind_template_child (widget_class, CcPowerPanel, charge_under_load_section);
+   gtk_widget_class_bind_template_child (widget_class, CcPowerPanel, blank_screen_delay_row);
+   gtk_widget_class_bind_template_child (widget_class, CcPowerPanel, blank_screen_group);
+   gtk_widget_class_bind_template_child (widget_class, CcPowerPanel, blank_screen_switch_row);
+@@ -1463,6 +1520,7 @@
+                    G_SETTINGS_BIND_DEFAULT);
+ 
+   setup_general_section (self);
++  setup_charge_under_load (self);
+ 
+   /* populate batteries */
+   if (self->up_client)

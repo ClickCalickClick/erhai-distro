@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Charge under load (Settings, Power): run by udev when the fast charging
+# driver loads. Lets desktop users switch it and restores the saved choice,
+# since the driver starts with it off.
+p=/sys/module/erhai_pps/parameters/pps_sys_comp
+d=/var/lib/erhai-charging
+[ -e "$p" ] || exit 0
+mkdir -p "$d"
+chgrp plugdev "$d" "$p"
+chmod 0775 "$d"
+chmod 0664 "$p"
+[ "$(cat "$d/charge-under-load" 2>/dev/null)" = 1 ] && echo Y > "$p"
+exit 0

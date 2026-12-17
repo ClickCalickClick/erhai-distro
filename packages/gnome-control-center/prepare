@@ -1,0 +1,5 @@
+# Build tools of no particular architecture come from the build machine: the
+# cross build root cannot install them for arm64 next to its own Python.
+# Blueprint then reads the arm64 GTK interface files (typelibs).
+sed -i '/^Build-Depends/,/^$/{s/\bblueprint-compiler (/blueprint-compiler:native (/; s/\blocales\b\([^:-]\)/locales:native\1/}' debian/control
+sed -i '1a export GI_TYPELIB_PATH = /usr/lib/aarch64-linux-gnu/girepository-1.0' debian/rules

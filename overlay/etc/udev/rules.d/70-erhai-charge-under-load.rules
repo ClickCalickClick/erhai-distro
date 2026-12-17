@@ -1,0 +1,3 @@
+# Charge under load: the fast charging driver also supplies the power the
+# system uses. Desktop users switch it in Settings, Power; off by default.
+ACTION=="add", SUBSYSTEM=="module", KERNEL=="erhai_pps", RUN+="/usr/libexec/erhai-charge-under-load"
