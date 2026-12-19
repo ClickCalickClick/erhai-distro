@@ -1,0 +1,64 @@
+Clean up when the request to enable a sensor fails.
+
+The report handler stayed connected after a failed request, with a
+pointer to the finished task. The reports after a later, successful open
+then used the freed task and crashed. Disconnect the handler and free its
+context, and keep a reference to the task until the request is answered.
+
+--- a/src/libssc-sensor.c
++++ b/src/libssc-sensor.c
+@@ -168,13 +168,27 @@
+ static void
+ sensor_open_ready (SSCClient *self, GAsyncResult *result, gpointer user_data)
+ {
+-	GTask *task = G_TASK (user_data);
++	g_autoptr (GTask) task = G_TASK (user_data);
++	SSCSensorPrivate *priv = ssc_sensor_get_instance_private (g_task_get_source_object (task));
++	gulong report_id = GPOINTER_TO_SIZE (g_object_get_data (G_OBJECT (task), "report-id"));
+ 	GError *error = NULL;
+ 
+ 	if (!ssc_client_send_finish (self, result, &error)) {
+-		g_task_return_error (task, error);
+-		g_clear_object (&task);
+ 		g_debug ("Sensor enable request failed: %s", error->message);
++
++		/* A report already completed the task */
++		if (!g_signal_handler_is_connected (self, report_id)) {
++			g_error_free (error);
++			return;
++		}
++
++		/* Stop listening, or the next report uses the finished task */
++		g_signal_handler_disconnect (self, report_id);
++		if (priv->report_id == report_id)
++			priv->report_id = 0;
++		g_slice_free (ReportReceivedContext, g_task_get_task_data (task));
++		g_task_return_error (task, error);
++		g_object_unref (task);
+ 		return;
+ 	}
+ 
+@@ -252,12 +266,14 @@
+ 	ctx = g_slice_new (ReportReceivedContext);
+ 	ctx->task = task;
+ 	ctx->sensor = self;
++	g_task_set_task_data (task, ctx, NULL);
+ 
+ 	/* Start listening for report signals */
+ 	priv->report_id = g_signal_connect (priv->client,
+ 			"report",
+ 			G_CALLBACK (report_received),
+ 			ctx);
++	g_object_set_data (G_OBJECT (task), "report-id", GSIZE_TO_POINTER (priv->report_id));
+ 
+ 	ssc_client_send (priv->client,
+ 			 priv->uid_high,
+@@ -266,7 +282,7 @@
+ 			 buf,
+ 			 g_task_get_cancellable (task),
+ 			 (GAsyncReadyCallback)sensor_open_ready,
+-			 task);
++			 g_object_ref (task));
+ }
+ 
+ gboolean
