@@ -6,6 +6,10 @@
 # the sound card of every session goes to its "off" profile and the speaker
 # protection stops; after resume both come back and the protected speaker
 # sink is set up again.
+# The routes (speaker, microphone) are saved and set again as well. Switching
+# the card on activates none of them; WirePlumber does that when it sees the
+# profile change, but it sometimes misses the "off" and then leaves them. The
+# microphone's path stays off in the mixer and recordings stay empty.
 set -u
 D=/run/erhai-audio-sleep
 CARD=alsa_card.platform-sound
@@ -18,25 +22,38 @@ sessions() {
 	done
 }
 as() { uid=$1 user=$2; shift 2; timeout 5 runuser -u "$user" -- env XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus "$@"; }
-# "ID INDEX": the card's node id and its active profile.
+# "ID INDEX": the card's node id and its active profile, then for each device
+# of that profile the Route param that activates its route: the active one
+# with its volume, or the best available one if none is active.
 card() {
 	as "$1" "$2" pw-dump 2>/dev/null | python3 -I -c '
 import json, sys
 for o in json.load(sys.stdin):
     i = o.get("info") or {}
     if (i.get("props") or {}).get("device.name") == sys.argv[1]:
-        p = (i.get("params") or {}).get("Profile") or [{}]
-        print(o["id"], p[0].get("index", 1))
+        q = i.get("params") or {}
+        profile = (q.get("Profile") or [{}])[0].get("index", 1)
+        print(o["id"], profile)
+        routes = {}
+        for r in q.get("Route") or []:
+            v = r.get("props") or {}
+            routes[r["device"]] = {"index": r["index"], "props":
+                {k: v[k] for k in ("mute", "channelVolumes") if k in v}}
+        for r in sorted(q.get("EnumRoute") or [], key=lambda r: -r["priority"]):
+            if profile in r["profiles"] and r["available"] != "no":
+                for d in r["devices"]:
+                    routes.setdefault(d, {"index": r["index"]})
+        for d, r in routes.items():
+            print(json.dumps({"device": d, "save": False, **r}))
 ' "$CARD"
 }
 case ${1:-} in
 suspend)
 	mkdir -p "$D"
 	sessions | while read -r uid user; do
-		set -- $(card "$uid" "$user")
-		[ $# = 2 ] || continue
-		echo "$1 $2" > "$D/$uid"
-		as "$uid" "$user" wpctl set-profile "$1" 0
+		card "$uid" "$user" > "$D/$uid"
+		read -r id index < "$D/$uid" || { rm -f "$D/$uid"; continue; }
+		as "$uid" "$user" wpctl set-profile "$id" 0
 	done
 	systemctl stop erhai-speakers.service
 	# Wait until every sound device is closed, at most 2 s.
@@ -51,10 +68,15 @@ resume)
 		[ -f "$f" ] || continue
 		uid=${f##*/}
 		user=$(getent passwd "$uid" | cut -d: -f1)
-		read -r id index < "$f"
+		[ -n "$user" ] || { rm -f "$f"; continue; }
+		{
+			read -r id index
+			as "$uid" "$user" wpctl set-profile "$id" "$index" < /dev/null
+			while read -r route; do
+				as "$uid" "$user" pw-cli set-param "$id" Route "$route" < /dev/null > /dev/null 2>&1
+			done
+		} < "$f"
 		rm -f "$f"
-		[ -n "$user" ] || continue
-		as "$uid" "$user" wpctl set-profile "$id" "$index"
 		as "$uid" "$user" systemctl --user restart erhai-speaker-unity.service
 	done
 	;;
