@@ -10,9 +10,7 @@ Build-Depends: debhelper-compat (= 13),
  libprotobuf-c-dev,
  protobuf-c-compiler,
  protobuf-compiler,
- libqrtr-glib-dev,
- python3,
- python3-dev
+ libqrtr-glib-dev
 Standards-Version: 4.7.0
 Homepage: https://codeberg.org/DylanVanAssche/libssc
 Rules-Requires-Root: no
