@@ -1,0 +1,5 @@
+# Charge limit: offer "Preserve Battery Health" in Settings, Power.
+# UPower takes its limits from a hwdb entry matched through the DMI
+# modalias, which a devicetree machine does not have. Set them here:
+# stop charging at 80 %, resume at 75 %.
+SUBSYSTEM=="power_supply", KERNEL=="qcom-battmgr-bat", ENV{CHARGE_LIMIT}="75,80"
