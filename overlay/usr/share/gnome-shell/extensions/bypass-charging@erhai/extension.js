@@ -100,7 +100,7 @@ class BypassToggle extends QuickToggle {
         if (this.checked)
             this.subtitle = 'Battery not charged';
         else
-            this.subtitle = limit ? `Held at ${limit}% limit` : 'Off';
+            this.subtitle = limit ? `Held at ${limit}% limit` : 'Charging allowed';
     }
 
     sync() {
